@@ -61,6 +61,7 @@ type trayState struct {
 	claude             *systray.MenuItem
 	aquariumItem       *systray.MenuItem
 	loginItem          *systray.MenuItem
+	updatesItem        *systray.MenuItem
 	limitsItem         *systray.MenuItem
 	limits             map[string]account.Usage
 	limitsReading      atomic.Bool
@@ -168,6 +169,7 @@ func (s *trayState) ready() {
 	s.aquariumItem = settings.AddSubMenuItemCheckbox("Show aquarium", "Show the aquarium above the clock: one fish per Claude window", wantAquarium)
 	startsNow, _ := startsAtLogin()
 	s.loginItem = settings.AddSubMenuItemCheckbox("Start at login", "Start "+ProductName+" when you sign in to Windows", startsNow)
+	s.updatesItem = settings.AddSubMenuItemCheckbox("Update Claude automatically", "Claude Desktop updates itself and restarts, which closes every Claude window. Changing this asks Windows for administrator rights; Claude reads it when it starts", !claudeUpdatesBlocked())
 	logs := settings.AddSubMenuItem("Open logs folder", "Open local diagnostic activity logs")
 	s.version = settings.AddSubMenuItem("Version "+displayVersion(Version), "Open the Claude Desktop Switcher GitHub repository")
 	quit := systray.AddMenuItem("Exit", "Close the tray icon")
@@ -181,6 +183,7 @@ func (s *trayState) ready() {
 	go s.handleClaude()
 	go s.handleAquariumItem()
 	go s.handleStartAtLogin()
+	go s.handleClaudeUpdates()
 	go s.handleRefreshLimits(s.limitsItem)
 	go s.handleBackupExport(s.exportPassword, false)
 	go s.handleBackupExport(s.exportLocal, true)

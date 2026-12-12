@@ -511,19 +511,31 @@ errors and opened the main window, even while it was closed.
 | After signing in again by hand in the main window, the switcher did not recognize the account: the new sign-in was not saved when Claude closed, a switch away stopped with "the open Claude account could not be identified", a backup failed and adding an account stopped with "this Claude account is already saved" | Matching the live session skipped every saved account whose own copy had expired, even when the account id matched | The account id is compared before the saved copy's health | `TestMatchLiveRecognizesAccountWhoseSavedSignInExpired` fails without the change |
 | An operation lock could stay behind after its operation ended; every later switch, sign-in or opening of Claude then failed with "another Claude Desktop Swap operation is active" until the tray restarted. Seen in the test suite, not in a tray log | Windows refuses to delete a file that a reader of the lock or a virus scan holds open at that moment; the failed delete was ignored, and a lock left by a live process is never taken as stale | Releasing the lock retries the delete for up to 2 s | `TestOperationLockReleaseOutlastsABriefReader` fails without the change; `TestOperationLockWaitsForPreviousOwnerToExit` failed in 2 of 3 full runs before it and in none of 4 after |
 
-### Investigated: connectors from a separate window
+### Connectors from a separate window
 
 Windows hands every `claude://` link to the main window, and starts the main
 window when it is closed. Claude finishes a connector's sign-in through such a
-link (`mcp-auth-callback`, `step=finish`) whenever it is the system's handler
-for `claude://`. A separate window is a Claude instance of its own, so it asks
-for that link too; the link reaches the main window, which tries to finish the
-sign-in with its own account. The switcher cannot route the link: Claude stops
-finishing in the app as soon as another program handles `claude://`.
+link (`claude://claude.ai/mcp-auth-callback/<server id>?step=finish&state=…&ticket=…`)
+whenever it is the system's handler for `claude://`. A separate window is a
+Claude instance of its own, so it asks for that link too, and the link reaches
+the main window. A window finishes only the sign-ins it is waiting for: Claude
+leaves a link whose `state` it did not start unclaimed, so its ticket stays
+unused. The switcher cannot take over `claude://`: Claude stops finishing in
+the app as soon as another program handles it.
 
+- **Finish a connector sign-in** appears in the row of an account open in a
+  separate window. It reads the clipboard and accepts the `claude://` link or
+  the address of the browser page that hands it over
+  (`https://claude.ai/desktop/connected/mcp-auth-callback/…`, the page that
+  says "Taking you back to the desktop app"); that page builds its link from
+  its own address. It keeps only `step`, `state`, `ticket` and `error`,
+  checked the way Claude checks them, and starts Claude with that window's data
+  folder and the link, which Claude hands to the running window. Without such
+  a link it shows the steps. The link is never logged.
+- Handing the link over this way finished a connector in a separate window on
+  2 December; the menu item itself has not been tried live yet.
 - Connectors belong to the account, so one connected while the account is in
-  the main window works in its separate window too. The first prompt for a
-  separate window now says so.
+  the main window works in its separate window too.
 - The admin setting **Keep connector sign-in in the browser**
   (`disableConnectorSignInInApp`, a DWORD under
   `HKLM\SOFTWARE\Policies\Claude`) makes every window, the main one included,
@@ -549,6 +561,11 @@ Guarded by `TestClaudeUpdatesArgsSetThePolicyValue` and
 read from copies of the Cookies databases, dates only: four profiles had
 expired between 15 November and 5 December, while their separate windows held
 sign-ins valid until January.
+
+The connector link is guarded by `TestConnectorSignInLinkKeepsWhatClaudeReads`,
+`TestConnectorSignInLinkRefusesOtherText` (it fails when the checks are
+loosened to non-empty values) and `TestConnectorLinkPrompt`. What Claude
+checks was read from Claude 19.9903.1.0.
 
 ## Running a local build
 

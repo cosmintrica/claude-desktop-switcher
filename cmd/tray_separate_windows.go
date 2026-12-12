@@ -4,8 +4,10 @@ package cmd
 
 import (
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -381,6 +383,87 @@ func separateWindowPrompt(label string) (string, string) {
 	return "Open " + label + " in a separate window?",
 		"A second Claude Desktop window opens for " + label + ", next to the main one.\n\n" +
 			"The first time it opens signed out: choose “Sign in with code” and sign in as " + label + ". “Continue with Google” cannot finish in a separate window.\n\n" +
-			"Connectors that ask you to sign in (GitHub, Google Drive and others) finish in the main window: connect them while " + label + " is in the main window, and they work in this window too.\n\n" +
+			"Connectors that ask you to sign in (GitHub, Google Drive and others) send their last step to the main window. To finish one in this window, copy the address of the browser page that takes you back to the app, then choose “Finish a connector sign-in” under " + label + " in this menu.\n\n" +
 			"It uses about 2 GB of memory while it is open."
+}
+
+var (
+	connectorServerPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+	connectorTokenPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{16,256}$`)
+	connectorErrorPattern  = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+)
+
+// connectorSignInLink finds, in copied text, the link that finishes a
+// connector sign-in: Claude's claude:// link, or the address of the browser
+// page that hands it to Claude. Only the parts Claude reads are kept, in the
+// shapes Claude accepts.
+func connectorSignInLink(text string) (string, bool) {
+	for _, prefix := range []string{"claude://claude.ai/mcp-auth-callback/", "https://claude.ai/desktop/connected/mcp-auth-callback/"} {
+		start := strings.Index(text, prefix)
+		if start < 0 {
+			continue
+		}
+		rest := text[start+len(prefix):]
+		if end := strings.IndexAny(rest, " \t\r\n'\"<>`#"); end >= 0 {
+			rest = rest[:end]
+		}
+		server, rawQuery, _ := strings.Cut(rest, "?")
+		query, err := url.ParseQuery(rawQuery)
+		state, ticket, failure := query.Get("state"), query.Get("ticket"), query.Get("error")
+		if err != nil || !connectorServerPattern.MatchString(server) || query.Get("step") != "finish" ||
+			!connectorTokenPattern.MatchString(state) || !connectorTokenPattern.MatchString(ticket) {
+			return "", false
+		}
+		kept := url.Values{"step": {"finish"}, "state": {state}, "ticket": {ticket}}
+		if query.Has("error") {
+			if !connectorErrorPattern.MatchString(failure) {
+				failure = "non_standard"
+			}
+			kept.Set("error", failure)
+		}
+		return "claude://claude.ai/mcp-auth-callback/" + server + "?" + kept.Encode(), true
+	}
+	return "", false
+}
+
+// Windows hands every claude:// link to the main window, which ignores a
+// connector sign-in it did not start, so the copied link goes to Claude
+// started with the separate window's data folder, which hands it to that
+// window.
+func (s *trayState) finishConnectorSignIn(name string) {
+	label := s.cachedProfileDisplayName(name)
+	text, err := clipboardText()
+	if err != nil {
+		trayWarning("Could not read the clipboard", err.Error())
+		return
+	}
+	link, ok := connectorSignInLink(text)
+	if !ok {
+		trayWarning(connectorLinkPrompt(label))
+		return
+	}
+	runner, ok := s.platform.(platform.SeparateWindowRunner)
+	folder, err := separateWindowFolder(name)
+	if !ok || err != nil {
+		return
+	}
+	if open, err := runner.SeparateWindows(); err != nil || !open[normalizedFolder(folder)] {
+		trayWarning("The separate window of "+label+" is closed", "A connector sign-in finishes only in the window that started it. Open the window and connect the connector again.")
+		return
+	}
+	if err := runner.OpenSeparateWindow(folder, link); err != nil {
+		s.setStatus("Could not finish the connector sign-in: " + err.Error())
+		trayWarning("Could not finish the connector sign-in", err.Error())
+		return
+	}
+	s.setStatus("Connector sign-in sent to the separate window of " + label)
+}
+
+func connectorLinkPrompt(label string) (string, string) {
+	return "Copy the connector's link first",
+		"To finish a connector sign-in that the separate window of " + label + " started:\n\n" +
+			"1. Sign in to the service in the browser.\n" +
+			"2. On the page that says “Taking you back to the desktop app”, copy the address from the address bar. If the browser asks to open Claude, you can choose Cancel.\n" +
+			"3. Choose “Finish a connector sign-in” under " + label + " again.\n\n" +
+			"The claude://claude.ai/mcp-auth-callback/ link from the browser console (F12) works too."
 }

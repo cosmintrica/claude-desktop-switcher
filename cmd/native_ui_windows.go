@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 
@@ -96,6 +97,13 @@ var (
 	nativeSetProcessAppID   = nativeShell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
 	nativeGetModule         = nativeKernel32.NewProc("GetModuleHandleW")
 	nativeGetCurrentThread  = nativeKernel32.NewProc("GetCurrentThreadId")
+	nativeOpenClipboard     = nativeUser32.NewProc("OpenClipboard")
+	nativeCloseClipboard    = nativeUser32.NewProc("CloseClipboard")
+	nativeGetClipboardData  = nativeUser32.NewProc("GetClipboardData")
+	nativeGlobalSize        = nativeKernel32.NewProc("GlobalSize")
+	nativeGlobalLock        = nativeKernel32.NewProc("GlobalLock")
+	nativeGlobalUnlock      = nativeKernel32.NewProc("GlobalUnlock")
+	nativeMoveMemory        = nativeKernel32.NewProc("RtlMoveMemory")
 	nativeDeleteObject      = nativeGDI32.NewProc("DeleteObject")
 	nativeSetBkMode         = nativeGDI32.NewProc("SetBkMode")
 	nativeSetTextColor      = nativeGDI32.NewProc("SetTextColor")
@@ -238,6 +246,42 @@ func trayWarning(title, message string) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	_, _ = nativeFocusedMessageBox(title, message, nativeMBIconWarning)
+}
+
+const nativeCFUnicodeText = 13
+
+// clipboardText reads the text on the clipboard. The clipboard stays with the
+// thread that opened it until that thread closes it, and another program can
+// hold it for a moment, so opening it is tried a few times.
+func clipboardText() (string, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	for attempt := 0; ; attempt++ {
+		if opened, _, _ := nativeOpenClipboard.Call(0); opened != 0 {
+			break
+		}
+		if attempt == 10 {
+			return "", errors.New("another program is using the clipboard")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	defer nativeCloseClipboard.Call()
+	handle, _, _ := nativeGetClipboardData.Call(nativeCFUnicodeText)
+	if handle == 0 {
+		return "", nil
+	}
+	size, _, _ := nativeGlobalSize.Call(handle)
+	if size < 2 {
+		return "", nil
+	}
+	data, _, _ := nativeGlobalLock.Call(handle)
+	if data == 0 {
+		return "", nil
+	}
+	defer nativeGlobalUnlock.Call(handle)
+	text := make([]uint16, min(size, 1<<20)/2)
+	nativeMoveMemory.Call(uintptr(unsafe.Pointer(&text[0])), data, uintptr(len(text))*2)
+	return windows.UTF16ToString(text), nil
 }
 
 func nativeFocusedMessageBox(title, message string, flags uintptr) (uintptr, error) {

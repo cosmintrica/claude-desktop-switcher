@@ -26,15 +26,16 @@ const (
 )
 
 type accountRow struct {
-	item     *systray.MenuItem
-	limits   *systray.MenuItem
-	first    *systray.MenuItem
-	second   *systray.MenuItem
-	sessions *sessionMenu
-	remove   *systray.MenuItem
-	name     string
-	place    accountPlace
-	visible  bool
+	item      *systray.MenuItem
+	limits    *systray.MenuItem
+	first     *systray.MenuItem
+	second    *systray.MenuItem
+	connector *systray.MenuItem
+	sessions  *sessionMenu
+	remove    *systray.MenuItem
+	name      string
+	place     accountPlace
+	visible   bool
 }
 
 func (s *trayState) newAccountRow() {
@@ -42,12 +43,15 @@ func (s *trayState) newAccountRow() {
 	row.limits = row.item.AddSubMenuItem("", "Read the limits again")
 	row.first = row.item.AddSubMenuItem("", "")
 	row.second = row.item.AddSubMenuItem("", "")
+	row.connector = row.item.AddSubMenuItem("Finish a connector sign-in", "Finish a connector sign-in this account's separate window started, with the address you copied from the browser")
+	row.connector.Hide()
 	row.sessions = newSessionMenu(row.item.AddSubMenuItem("Continue a session", "Open a recent Claude Code session of this account"))
 	row.remove = row.item.AddSubMenuItem("Remove from Switcher...", "Remove the saved sign-in of this account; the Claude account stays")
 	row.item.Hide()
 	go s.handleRefreshLimits(row.limits)
 	go s.watchAccountAction(row, row.first, true)
 	go s.watchAccountAction(row, row.second, false)
+	go s.watchConnectorSignIn(row)
 	go s.watchRemoveAccount(row)
 	for index := range row.sessions.slots {
 		go s.watchSessionSlot(row, index)
@@ -101,6 +105,7 @@ func (s *trayState) updateAccountRowsLocked(profiles []profile.Meta, active stri
 		first, second := accountActions(place, needsSignInAgain(meta.ObservedHealth))
 		updateMenuRow(row.first, true, first, enabled)
 		updateMenuRow(row.second, true, second, enabled)
+		updateMenuRow(row.connector, place == placeSeparate, "Finish a connector sign-in", enabled)
 		if busy || place == placeMain {
 			row.remove.Disable()
 		} else {
@@ -165,6 +170,10 @@ func (s *trayState) disableAccountRowsLocked() {
 	for _, row := range s.accountRows {
 		row.first.Disable()
 		row.second.Disable()
+		// systray shows a hidden row again when it changes.
+		if row.place == placeSeparate {
+			row.connector.Disable()
+		}
 		row.remove.Disable()
 		row.sessions.disable()
 	}
@@ -193,6 +202,14 @@ func (s *trayState) watchAccountAction(row *accountRow, item *systray.MenuItem, 
 			if running, _ := s.claudeStateSnapshot(); running {
 				s.openOrCloseClaude()
 			}
+		}
+	}
+}
+
+func (s *trayState) watchConnectorSignIn(row *accountRow) {
+	for range row.connector.ClickedCh {
+		if name, place := s.accountRowSnapshot(row); name != "" && place == placeSeparate {
+			s.finishConnectorSignIn(name)
 		}
 	}
 }

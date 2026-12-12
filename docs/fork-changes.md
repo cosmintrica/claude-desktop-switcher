@@ -497,6 +497,45 @@ install too, with its data in the package or in `Claude-Data`, so the checks
 after a switch or a new sign-in see Claude's "logged in" and "logged out"
 lines again. A separate window keeps reading the log in its own data folder.
 
+## Fourth round: the main window could not switch (2026-12-12)
+
+Two symptoms were reported: the main window could no longer switch to the
+other accounts, and connecting a connector from a separate window showed
+errors and opened the main window, even while it was closed.
+
+### Fixed
+
+| Problem | Cause | Change | Guarding test |
+|---------|-------|--------|---------------|
+| The main window refused to switch to four of five accounts with `profile ... is expired; reauthentication is required before switching` | A saved sign-in lasts about a month and is refreshed only while the main window uses the account. Those accounts lived in their separate windows, which sign in with a cookie key of their own; the switcher never decrypts or copies cookies between folders, so the saved copies ran out | The account's row says **Switch to this account (sign in again)**. Switching to it asks to sign in again in the main window, where Google sign-in works too, and the account-add workflow replaces the expired copy with the new sign-in | `TestSigningInAgainReplacesAnExpiredSavedSignIn`, `TestAccountActionsFollowWhereTheAccountIsOpen`, `TestNeedsSignInAgainOnlyForExpiredOrMissingSignIns`, `TestSignInAgainPrompt` |
+| After signing in again by hand in the main window, the switcher did not recognize the account: the new sign-in was not saved when Claude closed, a switch away stopped with "the open Claude account could not be identified", a backup failed and adding an account stopped with "this Claude account is already saved" | Matching the live session skipped every saved account whose own copy had expired, even when the account id matched | The account id is compared before the saved copy's health | `TestMatchLiveRecognizesAccountWhoseSavedSignInExpired` fails without the change |
+
+### Investigated: connectors from a separate window
+
+Windows hands every `claude://` link to the main window, and starts the main
+window when it is closed. Claude finishes a connector's sign-in through such a
+link (`mcp-auth-callback`, `step=finish`) whenever it is the system's handler
+for `claude://`. A separate window is a Claude instance of its own, so it asks
+for that link too; the link reaches the main window, which tries to finish the
+sign-in with its own account. The switcher cannot route the link: Claude stops
+finishing in the app as soon as another program handles `claude://`.
+
+- Connectors belong to the account, so one connected while the account is in
+  the main window works in its separate window too. The first prompt for a
+  separate window now says so.
+- The admin setting **Keep connector sign-in in the browser**
+  (`disableConnectorSignInInApp`, a DWORD under
+  `HKLM\SOFTWARE\Policies\Claude`) makes every window, the main one included,
+  finish connector sign-ins in the browser. The browser then presumably has to
+  be signed in to claude.ai with the same account; this was not tried.
+
+### Verification of the fourth round
+
+`go test ./...`, `go vet ./...` and `gofmt -l` pass. The saved sign-ins were
+read from copies of the Cookies databases, dates only: four profiles had
+expired between 15 November and 5 December, while their separate windows held
+sign-ins valid until January.
+
 ## Running a local build
 
 1. Build with `.\scripts\project.ps1 -Task Build -Arch amd64 -Version <version>`,

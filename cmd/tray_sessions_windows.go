@@ -357,6 +357,16 @@ func addAccountPrompt(working []string) (string, string) {
 	return closingPrompt("Add another account?", "Claude Desktop will close and reopen signed out, so you can sign in with the other account.", "Add it anyway?", working)
 }
 
+func signInAgainPrompt(label string, running bool, working []string) (string, string) {
+	title := "Sign in again as " + label + "?"
+	reason := "The sign-in the Switcher saved for " + label + " has expired, so the main window cannot switch to it."
+	next := "sign in as " + label + " (Google works there too) and the Switcher saves it again."
+	if !running {
+		return title, reason + "\n\nClaude Desktop opens signed out: " + next
+	}
+	return closingPrompt(title, reason+" Claude Desktop will close and reopen signed out: "+next, "Sign in again anyway?", working)
+}
+
 // Closing Claude Desktop stops every Claude Code session running a turn in it,
 // so actions that close it ask first while any is busy.
 func confirmStoppingWork(title, consequence, question string, working []string) bool {

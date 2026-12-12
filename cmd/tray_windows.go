@@ -220,12 +220,7 @@ func (s *trayState) handleLogs(item *systray.MenuItem) {
 
 func (s *trayState) handleAdd() {
 	for range s.add.ClickedCh {
-		if s.initializingSnapshot() {
-			s.setStatus("Finish initial setup before adding another account")
-			continue
-		}
-		if s.workflowSnapshot() != nil {
-			s.setStatus("An operation is already in progress")
+		if !s.addAllowed() {
 			continue
 		}
 		if running, _ := s.claudeStateSnapshot(); running {
@@ -234,56 +229,94 @@ func (s *trayState) handleAdd() {
 				continue
 			}
 		}
-		name, err := s.nextAutomaticProfileName()
-		if err != nil {
-			s.setStatus("Could not prepare the new account: " + err.Error())
-			trayWarning("Could not add account", err.Error())
-			continue
-		}
-		s.add.Disable()
-		s.claude.Disable()
-		preparation := startAddPreparationOverlay()
-		workflow, err := newAddWorkflow(s.store, s.platform)
-		if err == nil {
-			lock, lockErr := acquireOperationLock("operation")
-			if lockErr != nil {
-				err = lockErr
-			} else {
-				workflow.lock = lock
-				err = s.prepareCurrentForNewAccount()
-			}
-		}
-		if err == nil {
-			err = workflow.Begin(name)
-		}
-		if err == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), loginWindowTimeout)
-			err = waitForClaudeLoginWindow(ctx, s.platform)
-			cancel()
-			if err != nil {
-				if errors.Is(err, context.DeadlineExceeded) {
-					err = errors.New("claude did not show the sign-in window in time")
-				}
-				if recoverErr := workflow.Cancel(); recoverErr != nil && !errors.Is(recoverErr, errAddHandled) {
-					err = fmt.Errorf("%w; recover previous account: %v", err, recoverErr)
-				}
-			}
-		}
-		preparation.Close()
-		if err != nil {
-			if workflow != nil {
-				workflow.finishLock()
-			}
-			s.setStatus("Error: " + err.Error())
-			trayWarning("Could not add account", err.Error())
-			s.loadAccounts()
-			continue
-		}
-		s.setWorkflow(workflow)
-		s.setStatus("Waiting for sign-in...")
-		s.disableAccounts(true)
-		go s.autoComplete(workflow)
+		s.addAccount("")
 	}
+}
+
+func (s *trayState) addAllowed() bool {
+	if s.initializingSnapshot() {
+		s.setStatus("Finish initial setup before adding another account")
+		return false
+	}
+	if s.workflowSnapshot() != nil || s.switchingSnapshot() {
+		s.setStatus("An operation is already in progress")
+		return false
+	}
+	return true
+}
+
+// addAccount opens the main window signed out and saves whoever signs in;
+// again names the saved account expected to sign in once more.
+func (s *trayState) addAccount(again string) {
+	name, err := s.nextAutomaticProfileName()
+	if err != nil {
+		s.setStatus("Could not prepare the new account: " + err.Error())
+		trayWarning("Could not add account", err.Error())
+		return
+	}
+	s.add.Disable()
+	s.claude.Disable()
+	preparation := startAddPreparationOverlay()
+	workflow, err := newAddWorkflow(s.store, s.platform)
+	if err == nil {
+		lock, lockErr := acquireOperationLock("operation")
+		if lockErr != nil {
+			err = lockErr
+		} else {
+			workflow.lock = lock
+			err = s.prepareCurrentForNewAccount()
+		}
+	}
+	if err == nil {
+		err = workflow.Begin(name)
+	}
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), loginWindowTimeout)
+		err = waitForClaudeLoginWindow(ctx, s.platform)
+		cancel()
+		if err != nil {
+			if errors.Is(err, context.DeadlineExceeded) {
+				err = errors.New("claude did not show the sign-in window in time")
+			}
+			if recoverErr := workflow.Cancel(); recoverErr != nil && !errors.Is(recoverErr, errAddHandled) {
+				err = fmt.Errorf("%w; recover previous account: %v", err, recoverErr)
+			}
+		}
+	}
+	preparation.Close()
+	if err != nil {
+		if workflow != nil {
+			workflow.finishLock()
+		}
+		s.setStatus("Error: " + err.Error())
+		trayWarning("Could not add account", err.Error())
+		s.loadAccounts()
+		return
+	}
+	s.setWorkflow(workflow)
+	s.setStatus("Waiting for sign-in...")
+	s.disableAccounts(true)
+	go s.autoComplete(workflow, again)
+}
+
+// A saved sign-in expires unless the main window uses it: an account kept in
+// its separate window signs in there with that window's own cookie key, which
+// the main folder cannot read. Signing in again in the main window replaces
+// the expired copy.
+func (s *trayState) signInAgain(name, label string) {
+	if !s.addAllowed() {
+		return
+	}
+	running, _ := s.claudeStateSnapshot()
+	var working []string
+	if running {
+		working = s.workingSessions()
+	}
+	title, message := signInAgainPrompt(label, running, working)
+	if confirmed, err := nativeTrayConfirm(title, message); err != nil || !confirmed {
+		return
+	}
+	s.addAccount(name)
 }
 
 func (s *trayState) handleClaude() {
@@ -770,10 +803,10 @@ func (s *trayState) restorePendingIfPresent() {
 	s.add.Disable()
 	s.disableAccounts(true)
 	s.setStatus("Waiting for pending account sign-in...")
-	go s.autoComplete(workflow)
+	go s.autoComplete(workflow, "")
 }
 
-func (s *trayState) autoComplete(workflow *addWorkflow) {
+func (s *trayState) autoComplete(workflow *addWorkflow, again string) {
 	var err error
 	handled := false
 	if workflow.resumed {
@@ -818,6 +851,11 @@ func (s *trayState) autoComplete(workflow *addWorkflow) {
 		if errors.As(err, &duplicate) {
 			label := s.refreshProfileEmail(duplicate.ExistingName)
 			s.setTrustedActiveProfile(duplicate.ExistingName)
+			if duplicate.ExistingName == again {
+				s.setStatus("Signed in again: " + label)
+				s.loadAccounts()
+				return
+			}
 			s.setStatus("Account already saved: " + label)
 			trayWarning("Account already saved", "This Claude account is already saved as \""+label+"\".\n\nThe saved account was updated and reopened; no duplicate was created.")
 			s.loadAccounts()
@@ -831,6 +869,9 @@ func (s *trayState) autoComplete(workflow *addWorkflow) {
 	label := s.refreshProfileEmail(workflow.Name())
 	s.setStatus("Account added: " + label)
 	s.loadAccounts()
+	if again != "" {
+		trayWarning("Signed in with another account", "Claude was signed in as "+label+", so it was saved as a new account.\n\n"+s.cachedProfileDisplayName(again)+" still needs to sign in again before the main window can switch to it.")
+	}
 }
 
 func completeWithSuccessOverlay(workflow *addWorkflow) error {
@@ -1403,6 +1444,10 @@ func (s *trayState) switchTo(name string, ask bool) {
 	label := s.cachedProfileDisplayName(name)
 	if folder, ok := s.separateWindowWith(name); ok {
 		s.offerSeparateWindow(label, folder)
+		return
+	}
+	if needsSignInAgain(s.store.Inspect(name).Health) {
+		s.signInAgain(name, label)
 		return
 	}
 	if running, _ := s.claudeStateSnapshot(); running && ask {

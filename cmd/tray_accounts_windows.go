@@ -98,7 +98,7 @@ func (s *trayState) updateAccountRowsLocked(profiles []profile.Meta, active stri
 		}
 		summary := limitSummary(s.limits[meta.Name], now)
 		updateMenuRow(row.limits, summary != "", summary, true)
-		first, second := accountActions(place)
+		first, second := accountActions(place, needsSignInAgain(meta.ObservedHealth))
 		updateMenuRow(row.first, true, first, enabled)
 		updateMenuRow(row.second, true, second, enabled)
 		if busy || place == placeMain {
@@ -145,11 +145,20 @@ func accountRowTitle(label string, place accountPlace, otherAccount bool) string
 	return title
 }
 
-func accountActions(place accountPlace) (string, string) {
-	if place == placeClosed {
-		return "Switch to this account", "Open in a separate window"
+func accountActions(place accountPlace, signInAgain bool) (string, string) {
+	switch {
+	case place != placeClosed:
+		return "Show its window", "Close its window"
+	case signInAgain:
+		return "Switch to this account (sign in again)", "Open in a separate window"
 	}
-	return "Show its window", "Close its window"
+	return "Switch to this account", "Open in a separate window"
+}
+
+// Only a new sign-in replaces a saved sign-in that expired or lost its
+// session cookie.
+func needsSignInAgain(health profile.Health) bool {
+	return health == profile.HealthExpired || health == profile.HealthMissing
 }
 
 func (s *trayState) disableAccountRowsLocked() {

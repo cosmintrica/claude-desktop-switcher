@@ -3,10 +3,12 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/TinoA/claude-desktop-switcher/internal/account"
+	"github.com/TinoA/claude-desktop-switcher/internal/profile"
 )
 
 func TestLimitsTextSaysHowMuchIsUsed(t *testing.T) {
@@ -80,16 +82,56 @@ func TestAccountRowTitleSaysWhereTheAccountIsOpen(t *testing.T) {
 func TestAccountActionsFollowWhereTheAccountIsOpen(t *testing.T) {
 	tests := []struct {
 		place         accountPlace
+		signInAgain   bool
 		first, second string
 	}{
-		{placeClosed, "Switch to this account", "Open in a separate window"},
-		{placeMain, "Show its window", "Close its window"},
-		{placeSeparate, "Show its window", "Close its window"},
+		{placeClosed, false, "Switch to this account", "Open in a separate window"},
+		{placeClosed, true, "Switch to this account (sign in again)", "Open in a separate window"},
+		{placeMain, false, "Show its window", "Close its window"},
+		{placeSeparate, false, "Show its window", "Close its window"},
+		{placeSeparate, true, "Show its window", "Close its window"},
 	}
 	for _, test := range tests {
-		if first, second := accountActions(test.place); first != test.first || second != test.second {
-			t.Fatalf("accountActions(%v) = %q, %q; want %q, %q", test.place, first, second, test.first, test.second)
+		if first, second := accountActions(test.place, test.signInAgain); first != test.first || second != test.second {
+			t.Fatalf("accountActions(%v, %v) = %q, %q; want %q, %q", test.place, test.signInAgain, first, second, test.first, test.second)
 		}
+	}
+}
+
+func TestNeedsSignInAgainOnlyForExpiredOrMissingSignIns(t *testing.T) {
+	tests := map[profile.Health]bool{
+		profile.HealthUsable:  false,
+		profile.HealthExpired: true,
+		profile.HealthMissing: true,
+		profile.HealthUnknown: false,
+	}
+	for health, want := range tests {
+		if got := needsSignInAgain(health); got != want {
+			t.Fatalf("needsSignInAgain(%s) = %v, want %v", health, got, want)
+		}
+	}
+}
+
+func TestSignInAgainPrompt(t *testing.T) {
+	title, message := signInAgainPrompt("office@accounts.test", false, nil)
+	if title != "Sign in again as office@accounts.test?" {
+		t.Fatalf("title = %q", title)
+	}
+	want := "The sign-in the Switcher saved for office@accounts.test has expired, so the main window cannot switch to it.\n\n" +
+		"Claude Desktop opens signed out: sign in as office@accounts.test (Google works there too) and the Switcher saves it again."
+	if message != want {
+		t.Fatalf("closed message = %q\nwant %q", message, want)
+	}
+	_, message = signInAgainPrompt("office@accounts.test", true, nil)
+	want = "The sign-in the Switcher saved for office@accounts.test has expired, so the main window cannot switch to it. " +
+		"Claude Desktop will close and reopen signed out: sign in as office@accounts.test (Google works there too) and the Switcher saves it again.\n\n" +
+		"No Claude Code session is working right now."
+	if message != want {
+		t.Fatalf("open message = %q\nwant %q", message, want)
+	}
+	_, message = signInAgainPrompt("office@accounts.test", true, []string{"Fix the map"})
+	if !strings.HasPrefix(message, "These Claude Code sessions are working right now and will stop:\n• Fix the map\n") || !strings.HasSuffix(message, "Sign in again anyway?") {
+		t.Fatalf("working message = %q", message)
 	}
 }
 

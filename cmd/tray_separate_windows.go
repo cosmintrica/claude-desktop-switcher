@@ -381,5 +381,6 @@ func separateWindowPrompt(label string) (string, string) {
 	return "Open " + label + " in a separate window?",
 		"A second Claude Desktop window opens for " + label + ", next to the main one.\n\n" +
 			"The first time it opens signed out: choose “Sign in with code” and sign in as " + label + ". “Continue with Google” cannot finish in a separate window.\n\n" +
+			"Connectors that ask you to sign in (GitHub, Google Drive and others) finish in the main window: connect them while " + label + " is in the main window, and they work in this window too.\n\n" +
 			"It uses about 2 GB of memory while it is open."
 }

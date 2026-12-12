@@ -81,6 +81,7 @@ func TestSeparateWindowPrompt(t *testing.T) {
 	}
 	want := "A second Claude Desktop window opens for office2@accounts.test, next to the main one.\n\n" +
 		"The first time it opens signed out: choose “Sign in with code” and sign in as office2@accounts.test. “Continue with Google” cannot finish in a separate window.\n\n" +
+		"Connectors that ask you to sign in (GitHub, Google Drive and others) finish in the main window: connect them while office2@accounts.test is in the main window, and they work in this window too.\n\n" +
 		"It uses about 2 GB of memory while it is open."
 	if message != want {
 		t.Fatalf("message = %q\nwant %q", message, want)

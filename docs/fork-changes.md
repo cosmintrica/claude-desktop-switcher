@@ -509,6 +509,7 @@ errors and opened the main window, even while it was closed.
 |---------|-------|--------|---------------|
 | The main window refused to switch to four of five accounts with `profile ... is expired; reauthentication is required before switching` | A saved sign-in lasts about a month and is refreshed only while the main window uses the account. Those accounts lived in their separate windows, which sign in with a cookie key of their own; the switcher never decrypts or copies cookies between folders, so the saved copies ran out | The account's row says **Switch to this account (sign in again)**. Switching to it asks to sign in again in the main window, where Google sign-in works too, and the account-add workflow replaces the expired copy with the new sign-in | `TestSigningInAgainReplacesAnExpiredSavedSignIn`, `TestAccountActionsFollowWhereTheAccountIsOpen`, `TestNeedsSignInAgainOnlyForExpiredOrMissingSignIns`, `TestSignInAgainPrompt` |
 | After signing in again by hand in the main window, the switcher did not recognize the account: the new sign-in was not saved when Claude closed, a switch away stopped with "the open Claude account could not be identified", a backup failed and adding an account stopped with "this Claude account is already saved" | Matching the live session skipped every saved account whose own copy had expired, even when the account id matched | The account id is compared before the saved copy's health | `TestMatchLiveRecognizesAccountWhoseSavedSignInExpired` fails without the change |
+| An operation lock could stay behind after its operation ended; every later switch, sign-in or opening of Claude then failed with "another Claude Desktop Swap operation is active" until the tray restarted. Seen in the test suite, not in a tray log | Windows refuses to delete a file that a reader of the lock or a virus scan holds open at that moment; the failed delete was ignored, and a lock left by a live process is never taken as stale | Releasing the lock retries the delete for up to 2 s | `TestOperationLockReleaseOutlastsABriefReader` fails without the change; `TestOperationLockWaitsForPreviousOwnerToExit` failed in 2 of 3 full runs before it and in none of 4 after |
 
 ### Investigated: connectors from a separate window
 
@@ -528,6 +529,19 @@ finishing in the app as soon as another program handles `claude://`.
   `HKLM\SOFTWARE\Policies\Claude`) makes every window, the main one included,
   finish connector sign-ins in the browser. The browser then presumably has to
   be signed in to claude.ai with the same account; this was not tried.
+
+### Claude's updates in the menu
+
+Claude Desktop updates itself when it is idle and restarts, which closes every
+Claude window, separate ones included. Its admin setting **Block auto-updates**
+(`disableAutoUpdates`, a DWORD under `HKLM\SOFTWARE\Policies\Claude`) stops
+that. **Settings and backup > Update Claude automatically** shows whether the
+setting is off and switches it: the change runs `reg.exe` through Windows'
+administrator prompt, and the tick follows changes made elsewhere within 10
+seconds. Claude reads the setting when it starts.
+
+Guarded by `TestClaudeUpdatesArgsSetThePolicyValue` and
+`TestClaudeUpdatesBlockedReadsThePolicyValue`, which reads a throwaway key.
 
 ### Verification of the fourth round
 

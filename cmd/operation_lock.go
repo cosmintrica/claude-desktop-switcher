@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+const lockRemoveWait = 2 * time.Second
+
 type operationLock struct {
 	file  *os.File
 	path  string
@@ -93,6 +95,17 @@ func (l *operationLock) Release() {
 		if err != nil || strings.TrimSpace(string(data)) != l.owner {
 			return
 		}
-		_ = os.Remove(l.path)
+		// Windows refuses to delete a file that a reader of the lock or a virus
+		// scan holds open at that moment, and a lock left by a live process is
+		// never taken as stale, so one failed delete would block every later
+		// operation until the tray restarts.
+		deadline := time.Now().Add(lockRemoveWait)
+		for {
+			err := os.Remove(l.path)
+			if err == nil || errors.Is(err, os.ErrNotExist) || time.Now().After(deadline) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
 	})
 }

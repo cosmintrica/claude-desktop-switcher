@@ -785,6 +785,32 @@ func TestOperationLockWaitsForPreviousOwnerToExit(t *testing.T) {
 	<-released
 }
 
+func TestOperationLockReleaseOutlastsABriefReader(t *testing.T) {
+	t.Setenv("USERPROFILE", t.TempDir())
+	lock, err := acquireOperationLock("test-operation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(lock.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		_ = reader.Close()
+	}()
+
+	lock.Release()
+	if _, err := os.Stat(lock.path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("lock left behind after release: %v", err)
+	}
+	next, err := acquireOperationLock("test-operation")
+	if err != nil {
+		t.Fatal(err)
+	}
+	next.Release()
+}
+
 func TestOperationLockReleaseDoesNotRemoveReplacement(t *testing.T) {
 	t.Setenv("USERPROFILE", t.TempDir())
 	first, err := acquireOperationLock("test-operation")

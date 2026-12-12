@@ -547,14 +547,16 @@ func (s *Store) matchLiveAt(live string) (string, Health) {
 	identityScore := 0
 	var identityMatches []string
 	for _, meta := range profiles {
-		if s.Inspect(meta.Name).Health != HealthUsable {
-			continue
-		}
+		// The account id names the account even after its saved sign-in
+		// expired, so a fresh sign-in in Claude can replace that copy.
 		profileAccountUUIDHash := s.profileAccountUUIDHash(meta.Name, meta)
 		if liveAccountUUIDHash != "" && profileAccountUUIDHash != "" {
 			if liveAccountUUIDHash == profileAccountUUIDHash {
 				return meta.Name, HealthUsable
 			}
+			continue
+		}
+		if s.Inspect(meta.Name).Health != HealthUsable {
 			continue
 		}
 		profileSessionDigest := meta.SessionDigest

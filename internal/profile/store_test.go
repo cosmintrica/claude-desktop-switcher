@@ -798,6 +798,68 @@ func TestMatchLiveRecognizesRenewedSessionByPrimaryAccountIdentity(t *testing.T)
 	}
 }
 
+func TestMatchLiveRecognizesAccountWhoseSavedSignInExpired(t *testing.T) {
+	store := newTestStore(t)
+	accountID := "11111111-1111-4111-8111-111111111111"
+	saved := syntheticAppData(t, "old-session")
+	writeAccountFixture(t, saved, "token-a", "token-v2-a", accountID, accountID, "dark", true)
+	if err := store.Checkpoint("personal", saved); err != nil {
+		t.Fatal(err)
+	}
+	expireSavedSignIn(t, store, "personal")
+	live := syntheticAppData(t, "renewed-session")
+	writeAccountFixture(t, live, "token-b", "token-v2-b", accountID, accountID, "light", true)
+
+	if name, health := store.MatchLive(live); name != "personal" || health != HealthUsable {
+		t.Fatalf("match = %q/%s, want personal/usable", name, health)
+	}
+	other := syntheticAppData(t, "other-session")
+	writeAccountFixture(t, other, "token-c", "token-v2-c", "other-account", "other-account", "dark", true)
+	if name, health := store.MatchLive(other); name != "" || health != HealthUsable {
+		t.Fatalf("other account match = %q/%s, want none", name, health)
+	}
+}
+
+func TestSigningInAgainReplacesAnExpiredSavedSignIn(t *testing.T) {
+	store := newTestStore(t)
+	accountID := "11111111-1111-4111-8111-111111111111"
+	saved := syntheticAppData(t, "old-session")
+	writeAccountFixture(t, saved, "token-a", "token-v2-a", accountID, accountID, "dark", true)
+	if err := store.Checkpoint("personal", saved); err != nil {
+		t.Fatal(err)
+	}
+	expireSavedSignIn(t, store, "personal")
+	renewed := syntheticAppData(t, "renewed-session")
+	writeAccountFixture(t, renewed, "token-b", "token-v2-b", accountID, accountID, "light", true)
+
+	err := store.Checkpoint("account-new", renewed)
+	var duplicate *DuplicateAccountError
+	if !errors.As(err, &duplicate) || duplicate.ExistingName != "personal" {
+		t.Fatalf("Checkpoint error = %v, want the expired account named", err)
+	}
+	if err := store.Checkpoint(duplicate.ExistingName, renewed); err != nil {
+		t.Fatal(err)
+	}
+	if health := store.Inspect("personal").Health; health != HealthUsable {
+		t.Fatalf("health after signing in again = %s", health)
+	}
+	if store.Exists("account-new") {
+		t.Fatal("a second profile was made for the same account")
+	}
+}
+
+func expireSavedSignIn(t *testing.T, store *Store, name string) {
+	t.Helper()
+	db := openSQLite(t, filepath.Join(store.profileDir(name), cookiesFile))
+	mustExec(t, db, `UPDATE cookies SET expires_utc = 1 WHERE name = 'sessionKey'`)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if health := store.Inspect(name).Health; health != HealthExpired {
+		t.Fatalf("health of %s = %s, want expired", name, health)
+	}
+}
+
 func TestHasLoginEvidenceAtAcceptsAccountIdentityWithoutReadableCookies(t *testing.T) {
 	appData := t.TempDir()
 	setLocalIdentity(t, appData, "person@example.test", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222")
